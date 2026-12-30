@@ -1,0 +1,8 @@
+name = "nexora"
+main = "index.js"
+compatibility_date = "2026-12-31"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "nexora-db"
+database_id = "YOUR_D1_DATABASE_ID"
