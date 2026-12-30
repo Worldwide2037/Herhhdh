@@ -23,32 +23,8 @@ const ADMIN_KEYBOARD = {
   resize_keyboard: true
 };
 
-// ساخت خودکار جداول دیتابیس
-async function initDB(env) {
-  const queries = [
-    `CREATE TABLE IF NOT EXISTS users (
-      user_id INTEGER PRIMARY KEY,
-      first_seen INTEGER NOT NULL,
-      last_seen INTEGER NOT NULL
-    )`,
-    `CREATE TABLE IF NOT EXISTS support_links (
-      link_key TEXT PRIMARY KEY,
-      url TEXT NOT NULL
-    )`,
-    `CREATE TABLE IF NOT EXISTS pending_admin (
-      user_id INTEGER PRIMARY KEY,
-      link_key TEXT NOT NULL,
-      updated_at INTEGER NOT NULL
-    )`,
-    `CREATE INDEX IF NOT EXISTS idx_users_last_seen
-      ON users(last_seen)`,
-    `CREATE INDEX IF NOT EXISTS idx_users_first_seen
-      ON users(first_seen)`
-  ];
-
-  for (const query of queries) {
-    await env.DB.prepare(query).run();
-  }
+function isAdmin(id) {
+  return String(id) === String(ADMIN_ID);
 }
 
 // ارتباط با API بله
@@ -75,7 +51,6 @@ async function bale(env, method, data = {}) {
   return result.result;
 }
 
-// ارسال پیام
 async function sendMessage(
   env,
   chatId,
@@ -88,9 +63,7 @@ async function sendMessage(
     text
   };
 
-  if (replyMarkup) {
-    data.reply_markup = replyMarkup;
-  }
+  if (replyMarkup) data.reply_markup = replyMarkup;
 
   if (replyToMessageId) {
     data.reply_to_message_id = replyToMessageId;
@@ -99,16 +72,11 @@ async function sendMessage(
   return bale(env, "sendMessage", data);
 }
 
-// پاسخ به دکمه شیشه‌ای
-async function answerCallback(env, callbackId, text = "") {
+async function answerCallback(env, id, text = "") {
   return bale(env, "answerCallbackQuery", {
-    callback_query_id: callbackId,
+    callback_query_id: id,
     text
   });
-}
-
-function isAdmin(userId) {
-  return String(userId) === String(ADMIN_ID);
 }
 
 // فونت تزئینی
@@ -132,134 +100,134 @@ function fancyText(text) {
     .join("");
 }
 
-// ثبت کاربر
-async function registerUser(env, userId) {
-  const now = Date.now();
-
-  await env.DB.prepare(`
-    INSERT INTO users (user_id, first_seen, last_seen)
-    VALUES (?, ?, ?)
-    ON CONFLICT(user_id)
-    DO UPDATE SET last_seen = excluded.last_seen
-  `).bind(userId, now, now).run();
-}
-
-// شروع روز در منطقه زمانی تهران
-function tehranMidnight() {
-  const parts = new Intl.DateTimeFormat("en-US", {
+// تاریخ امروز تهران
+function tehranDate() {
+  return new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Tehran",
     year: "numeric",
-    month: "numeric",
-    day: "numeric"
-  }).formatToParts(new Date());
-
-  const values = {};
-
-  for (const part of parts) {
-    values[part.type] = Number(part.value);
-  }
-
-  return Date.UTC(
-    values.year,
-    values.month - 1,
-    values.day
-  ) - 3.5 * 60 * 60 * 1000;
+    month: "2-digit",
+    day: "2-digit"
+  }).format(new Date());
 }
 
-// آمار ربات
-async function getStats(env) {
+// ثبت کاربر در KV
+async function registerUser(env, user) {
   const now = Date.now();
-  const today = tehranMidnight();
+  const key = `user:${user.id}`;
 
-  const total = await env.DB.prepare(`
-    SELECT COUNT(*) AS count FROM users
-  `).first();
+  const old = await env.KV.get(key, "json");
 
-  const active = await env.DB.prepare(`
-    SELECT COUNT(*) AS count
-    FROM users
-    WHERE last_seen >= ?
-  `).bind(now - 86400000).first();
-
-  const todayUsers = await env.DB.prepare(`
-    SELECT COUNT(*) AS count
-    FROM users
-    WHERE first_seen >= ?
-  `).bind(today).first();
-
-  return {
-    total: total?.count ?? 0,
-    active: active?.count ?? 0,
-    today: todayUsers?.count ?? 0
+  const record = {
+    user_id: user.id,
+    first_seen: old?.first_seen || now,
+    last_seen: now,
+    name: user.first_name || old?.name || "کاربر"
   };
+
+  await env.KV.put(key, JSON.stringify(record));
+}
+
+// دریافت اطلاعات کاربر
+async function getUser(env, userId) {
+  return env.KV.get(`user:${userId}`, "json");
 }
 
 // ذخیره لینک
 async function saveSupportLink(env, key, url) {
-  await env.DB.prepare(`
-    INSERT INTO support_links (link_key, url)
-    VALUES (?, ?)
-    ON CONFLICT(link_key)
-    DO UPDATE SET url = excluded.url
-  `).bind(key, url).run();
+  await env.KV.put(`link:${key}`, url);
 }
 
 // دریافت لینک‌ها
 async function getSupportLinks(env) {
-  const result = await env.DB.prepare(`
-    SELECT link_key, url FROM support_links
-  `).all();
-
   const links = {};
 
-  for (const item of result.results || []) {
-    links[item.link_key] = item.url;
+  for (const key of Object.keys(LINK_NAMES)) {
+    links[key] = await env.KV.get(`link:${key}`);
   }
 
   return links;
 }
 
-// وضعیت انتظار مدیر
+// ذخیره وضعیت مدیر
 async function setPending(env, userId, key) {
-  await env.DB.prepare(`
-    INSERT INTO pending_admin (user_id, link_key, updated_at)
-    VALUES (?, ?, ?)
-    ON CONFLICT(user_id)
-    DO UPDATE SET
-      link_key = excluded.link_key,
-      updated_at = excluded.updated_at
-  `).bind(userId, key, Date.now()).run();
+  await env.KV.put(
+    `pending:${userId}`,
+    JSON.stringify({
+      link_key: key,
+      updated_at: Date.now()
+    })
+  );
 }
 
 async function getPending(env, userId) {
-  return env.DB.prepare(`
-    SELECT link_key
-    FROM pending_admin
-    WHERE user_id = ?
-  `).bind(userId).first();
+  return env.KV.get(`pending:${userId}`, "json");
 }
 
 async function clearPending(env, userId) {
-  await env.DB.prepare(`
-    DELETE FROM pending_admin WHERE user_id = ?
-  `).bind(userId).run();
+  await env.KV.delete(`pending:${userId}`);
 }
 
 // اعتبارسنجی لینک
 function validHttpUrl(value) {
   try {
     const url = new URL(value);
-
-    return (
-      url.protocol === "https:" ||
-      url.protocol === "http:"
-    );
+    return url.protocol === "https:" ||
+           url.protocol === "http:";
   } catch {
     return false;
   }
 }
 
-// منوی پشتیبانی
+// آمار کاربران
+async function getStats(env) {
+  const now = Date.now();
+  const today = tehranDate();
+  const activeLimit = now - 86400000;
+
+  let total = 0;
+  let active = 0;
+  let todayUsers = 0;
+  let cursor;
+
+  do {
+    const page = await env.KV.list({
+      prefix: "user:",
+      cursor,
+      limit: 1000
+    });
+
+    for (const item of page.keys) {
+      const user = await env.KV.get(item.name, "json");
+
+      if (!user) continue;
+
+      total++;
+
+      if (Number(user.last_seen) >= activeLimit) {
+        active++;
+      }
+
+      if (
+        new Date(Number(user.first_seen))
+          .toLocaleDateString("en-CA", {
+            timeZone: "Asia/Tehran"
+          }) === today
+      ) {
+        todayUsers++;
+      }
+    }
+
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+
+  return {
+    total,
+    active,
+    today: todayUsers
+  };
+}
+
+// نمایش منوی پشتیبانی
 async function showSupport(env, chatId) {
   const links = await getSupportLinks(env);
   const buttons = [];
@@ -273,7 +241,7 @@ async function showSupport(env, chatId) {
     }
   }
 
-  if (buttons.length === 0) {
+  if (!buttons.length) {
     await sendMessage(
       env,
       chatId,
@@ -287,9 +255,7 @@ async function showSupport(env, chatId) {
     chatId,
     fancyText("亗 NEXORA 亗") +
       "\n\nبرای ارتباط، یکی از گزینه‌های زیر را انتخاب کنید:",
-    {
-      inline_keyboard: buttons
-    }
+    { inline_keyboard: buttons }
   );
 }
 
@@ -314,7 +280,7 @@ async function showAdminPanel(env, chatId) {
   );
 }
 
-// تنظیم لینک‌ها
+// منوی تنظیم لینک‌ها
 async function showLinkSettings(env, chatId) {
   await sendMessage(
     env,
@@ -357,36 +323,28 @@ async function showStats(env, chatId) {
   );
 }
 
-// پروفایل
+// نمایش پروفایل
 async function sendProfileCard(env, chatId, user) {
-  const userId = user.id;
-
-  const record = await env.DB.prepare(`
-    SELECT first_seen
-    FROM users
-    WHERE user_id = ?
-  `).bind(userId).first();
+  const record = await getUser(env, user.id);
 
   const joinDate = record?.first_seen
-    ? new Date(record.first_seen).toLocaleDateString(
-        "fa-IR",
-        { timeZone: "Asia/Tehran" }
-      )
+    ? new Date(Number(record.first_seen))
+        .toLocaleDateString("fa-IR", {
+          timeZone: "Asia/Tehran"
+        })
     : "نامشخص";
-
-  const name = user.first_name || "کاربر";
 
   await sendMessage(
     env,
     chatId,
     "👤 پروفایل کاربر\n\n" +
-    `نام: ${name}\n` +
-    `شناسه: ${userId}\n` +
+    `نام: ${user.first_name || "کاربر"}\n` +
+    `شناسه: ${user.id}\n` +
     `تاریخ عضویت در ربات: ${joinDate}`
   );
 }
 
-// مدیریت پیام‌ها
+// مدیریت پیام
 async function handleMessage(env, message) {
   if (!message?.chat || !message?.from) return;
 
@@ -398,11 +356,11 @@ async function handleMessage(env, message) {
   const isPrivate = message.chat.type === "private";
 
   if (isPrivate) {
-    await registerUser(env, userId);
+    await registerUser(env, user);
   }
 
-  // پروفایل در گروه
-  if (!isPrivate && text.startsWith("پروفایل")) {
+  // دستور پروفایل در گروه
+  if (!isPrivate && text === "پروفایل") {
     const target = message.reply_to_message?.from || user;
     await sendProfileCard(env, chatId, target);
     return;
@@ -436,7 +394,12 @@ async function handleMessage(env, message) {
         return;
       }
 
-      await saveSupportLink(env, pending.link_key, text);
+      await saveSupportLink(
+        env,
+        pending.link_key,
+        text
+      );
+
       await clearPending(env, userId);
 
       await sendMessage(
@@ -449,7 +412,6 @@ async function handleMessage(env, message) {
     }
   }
 
-  // شروع ربات
   if (text === "/start") {
     await sendMessage(
       env,
@@ -467,9 +429,11 @@ async function handleMessage(env, message) {
     return;
   }
 
-  if (text === "⚙️ پنل مدیریتی" && isAdmin(userId)) {
+  if (
+    text === "⚙️ پنل مدیریتی" &&
+    isAdmin(userId)
+  ) {
     await showAdminPanel(env, chatId);
-    return;
   }
 }
 
@@ -557,7 +521,7 @@ export default {
       });
     }
 
-    if (!env.API_TOKEN || !env.DB) {
+    if (!env.API_TOKEN || !env.KV) {
       return new Response("Configuration Error", {
         status: 500
       });
@@ -584,7 +548,6 @@ export default {
     }
 
     try {
-      await initDB(env);
       await handleUpdate(env, update);
     } catch (error) {
       console.error("NEXORA Error:", error);
