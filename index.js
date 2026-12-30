@@ -1,4 +1,6 @@
 
+const BOT_TOKEN = '19809934:vr5_Lqs1ercuIHa3Qi32_qdDPVRaHGDEbKM';
+
 const ADMIN_ID = 557163267;
 const BALE_API = "https://tapi.bale.ai/bot";
 
@@ -29,8 +31,12 @@ function isAdmin(id) {
 
 // ارتباط با API بله
 async function bale(env, method, data = {}) {
+  if (!BOT_TOKEN || BOT_TOKEN.startsWith("توکن_")) {
+    throw new Error("BOT_TOKEN تنظیم نشده است.");
+  }
+
   const response = await fetch(
-    `${BALE_API}${env.API_TOKEN}/${method}`,
+    `${BALE_API}${BOT_TOKEN}/${method}`,
     {
       method: "POST",
       headers: {
@@ -51,6 +57,7 @@ async function bale(env, method, data = {}) {
   return result.result;
 }
 
+// ارسال پیام
 async function sendMessage(
   env,
   chatId,
@@ -63,7 +70,9 @@ async function sendMessage(
     text
   };
 
-  if (replyMarkup) data.reply_markup = replyMarkup;
+  if (replyMarkup) {
+    data.reply_markup = replyMarkup;
+  }
 
   if (replyToMessageId) {
     data.reply_to_message_id = replyToMessageId;
@@ -72,6 +81,7 @@ async function sendMessage(
   return bale(env, "sendMessage", data);
 }
 
+// پاسخ به دکمه شیشه‌ای
 async function answerCallback(env, id, text = "") {
   return bale(env, "answerCallbackQuery", {
     callback_query_id: id,
@@ -159,10 +169,12 @@ async function setPending(env, userId, key) {
   );
 }
 
+// دریافت وضعیت مدیر
 async function getPending(env, userId) {
   return env.KV.get(`pending:${userId}`, "json");
 }
 
+// حذف وضعیت مدیر
 async function clearPending(env, userId) {
   await env.KV.delete(`pending:${userId}`);
 }
@@ -171,8 +183,11 @@ async function clearPending(env, userId) {
 function validHttpUrl(value) {
   try {
     const url = new URL(value);
-    return url.protocol === "https:" ||
-           url.protocol === "http:";
+
+    return (
+      url.protocol === "https:" ||
+      url.protocol === "http:"
+    );
   } catch {
     return false;
   }
@@ -217,7 +232,10 @@ async function getStats(env) {
       }
     }
 
-    cursor = page.list_complete ? undefined : page.cursor;
+    cursor = page.list_complete
+      ? undefined
+      : page.cursor;
+
   } while (cursor);
 
   return {
@@ -255,7 +273,9 @@ async function showSupport(env, chatId) {
     chatId,
     fancyText("亗 NEXORA 亗") +
       "\n\nبرای ارتباط، یکی از گزینه‌های زیر را انتخاب کنید:",
-    { inline_keyboard: buttons }
+    {
+      inline_keyboard: buttons
+    }
   );
 }
 
@@ -280,7 +300,7 @@ async function showAdminPanel(env, chatId) {
   );
 }
 
-// منوی تنظیم لینک‌ها
+// تنظیم لینک‌ها
 async function showLinkSettings(env, chatId) {
   await sendMessage(
     env,
@@ -344,7 +364,7 @@ async function sendProfileCard(env, chatId, user) {
   );
 }
 
-// مدیریت پیام
+// مدیریت پیام‌ها
 async function handleMessage(env, message) {
   if (!message?.chat || !message?.from) return;
 
@@ -353,15 +373,18 @@ async function handleMessage(env, message) {
   const userId = user.id;
   const text = (message.text || "").trim();
 
-  const isPrivate = message.chat.type === "private";
+  const isPrivate =
+    message.chat.type === "private";
 
   if (isPrivate) {
     await registerUser(env, user);
   }
 
-  // دستور پروفایل در گروه
+  // پروفایل در گروه
   if (!isPrivate && text === "پروفایل") {
-    const target = message.reply_to_message?.from || user;
+    const target =
+      message.reply_to_message?.from || user;
+
     await sendProfileCard(env, chatId, target);
     return;
   }
@@ -408,10 +431,12 @@ async function handleMessage(env, message) {
         `✅ لینک ${LINK_NAMES[pending.link_key]} ذخیره شد.`,
         ADMIN_KEYBOARD
       );
+
       return;
     }
   }
 
+  // شروع ربات
   if (text === "/start") {
     await sendMessage(
       env,
@@ -419,21 +444,27 @@ async function handleMessage(env, message) {
       "亗 NEXORA 亗\n\n" +
       "به بازوی رسمی NEXORA خوش آمدید.\n\n" +
       "برای دسترسی به راه‌های ارتباطی، دکمه پشتیبانی را انتخاب کنید.",
-      isAdmin(userId) ? ADMIN_KEYBOARD : MAIN_KEYBOARD
+      isAdmin(userId)
+        ? ADMIN_KEYBOARD
+        : MAIN_KEYBOARD
     );
+
     return;
   }
 
+  // پشتیبانی
   if (text === "📞 پشتیبانی") {
     await showSupport(env, chatId);
     return;
   }
 
+  // پنل مدیریت
   if (
     text === "⚙️ پنل مدیریتی" &&
     isAdmin(userId)
   ) {
     await showAdminPanel(env, chatId);
+    return;
   }
 }
 
@@ -445,7 +476,10 @@ async function handleCallback(env, query) {
   const chatId = query.message?.chat?.id;
   const data = query.data || "";
 
-  if (!chatId) return;
+  if (!chatId) {
+    await answerCallback(env, query.id);
+    return;
+  }
 
   if (!isAdmin(userId)) {
     await answerCallback(
@@ -508,7 +542,10 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
 
-    if (request.method === "GET" && url.pathname === "/") {
+    if (
+      request.method === "GET" &&
+      url.pathname === "/"
+    ) {
       return new Response("NEXORA is running.");
     }
 
@@ -521,8 +558,17 @@ export default {
       });
     }
 
-    if (!env.API_TOKEN || !env.KV) {
-      return new Response("Configuration Error", {
+    if (!env.KV) {
+      return new Response("KV binding missing", {
+        status: 500
+      });
+    }
+
+    if (
+      !BOT_TOKEN ||
+      BOT_TOKEN === "توکن_جدید_ربات_بله_را_اینجا_قرار_بده"
+    ) {
+      return new Response("Bot token is not configured.", {
         status: 500
       });
     }
