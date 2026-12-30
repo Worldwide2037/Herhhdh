@@ -1,6 +1,6 @@
-name = "nexora"
+name = "herhhdh"
 main = "index.js"
-compatibility_date = "2026-12-31"
+compatibility_date = "2026-12-30"
 
 [[kv_namespaces]]
 binding = "KV"
