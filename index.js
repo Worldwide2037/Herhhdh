@@ -4,6 +4,9 @@ const BOT_TOKEN = '19809934:vr5_Lqs1ercuIHa3Qi32_qdDPVRaHGDEbKM';
 const ADMIN_ID = 557163267;
 const BALE_API = "https://tapi.bale.ai/bot";
 
+const WEBHOOK_URL =
+  "https://herhhdh.hrjtghugjyggthjgnnkhhjhgjy.workers.dev/webhook";
+
 const LINK_NAMES = {
   support: "پشتیبانی",
   channel: "کانال",
@@ -55,6 +58,13 @@ async function bale(env, method, data = {}) {
   }
 
   return result.result;
+}
+
+// ثبت Webhook
+async function registerWebhook(env) {
+  return bale(env, "setWebhook", {
+    url: WEBHOOK_URL
+  });
 }
 
 // ارسال پیام
@@ -542,6 +552,7 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
 
+    // صفحه تست Worker
     if (
       request.method === "GET" &&
       url.pathname === "/"
@@ -549,6 +560,36 @@ export default {
       return new Response("NEXORA is running.");
     }
 
+    // ثبت Webhook
+    if (
+      request.method === "GET" &&
+      url.pathname === "/set-webhook"
+    ) {
+      try {
+        if (!env.KV) {
+          throw new Error("KV binding missing");
+        }
+
+        const result = await registerWebhook(env);
+
+        return Response.json({
+          success: true,
+          result
+        });
+
+      } catch (error) {
+        console.error("Webhook registration error:", error);
+
+        return Response.json({
+          success: false,
+          error: error.message
+        }, {
+          status: 500
+        });
+      }
+    }
+
+    // فقط مسیر Webhook درخواست POST می‌پذیرد
     if (
       request.method !== "POST" ||
       url.pathname !== "/webhook"
@@ -566,20 +607,10 @@ export default {
 
     if (
       !BOT_TOKEN ||
-      BOT_TOKEN === "توکن_جدید_ربات_بله_را_اینجا_قرار_بده"
+      BOT_TOKEN.startsWith("توکن_")
     ) {
       return new Response("Bot token is not configured.", {
         status: 500
-      });
-    }
-
-    if (
-      env.WEBHOOK_SECRET &&
-      request.headers.get("x-webhook-secret") !==
-        env.WEBHOOK_SECRET
-    ) {
-      return new Response("Unauthorized", {
-        status: 401
       });
     }
 
