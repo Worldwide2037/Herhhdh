@@ -1,5 +1,5 @@
 
-const BOT_TOKEN = '19809934:vr5_Lqs1ercuIHa3Qi32_qdDPVRaHGDEbKM';
+const BOT_TOKEN = '1756629138:daqCivVAkbylUYNLOEzBExWMXjXJAfMfiy8';
 
 const ADMIN_ID = 557163267;
 const BALE_API = "https://tapi.bale.ai/bot";
