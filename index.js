@@ -557,7 +557,29 @@ export default {
       request.method === "GET" &&
       url.pathname === "/"
     ) {
-      return new Response("NEXORA is running.");
+      // با باز کردن آدرس اصلی، وب‌هوک بله ثبت و نتیجه اعلام می‌شود.
+      try {
+        if (!env.KV) {
+          throw new Error("KV binding missing");
+        }
+
+        const result = await registerWebhook(env);
+
+        return Response.json({
+          success: true,
+          message: "NEXORA webhook registered.",
+          result
+        });
+      } catch (error) {
+        console.error("Automatic webhook registration error:", error);
+
+        return Response.json({
+          success: false,
+          error: error.message
+        }, {
+          status: 500
+        });
+      }
     }
 
     // ثبت Webhook
